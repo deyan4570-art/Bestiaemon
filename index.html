@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Bestiaemon · Catturali tutti</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1c2c;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      font-family: 'Courier New', Courier, monospace;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .game-container {
+      width: 800px;
+      height: 600px;
+      background: #000;
+      border: 4px solid #5a5a6e;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      box-shadow: 0 0 0 6px #2d2d3a, 0 20px 30px rgba(0,0,0,0.7);
+    }
+    canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    .ui-overlay {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #d8d0b8;
+      border-top: 4px solid #6e6a5a;
+      padding: 10px 16px;
+      font-family: 'Courier New', monospace;
+      font-size: 15px;
+      color: #1e1e2a;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dialogue-box {
+      background: #f0ecd8;
+      border: 2px solid #4e4a38;
+      padding: 10px 14px;
+      border-radius: 6px;
+      min-height: 58px;
+      font-weight: bold;
+      color: #2a2a34;
+    }
+    .controls-row { display: flex; justify-content: space-between; align-items: center; }
+    .pixel-btn {
+      background: #5c5a4a;
+      border: none;
+      border-bottom: 3px solid #2e2c1e;
+      color: #f2eed0;
+      font-family: 'Courier New', monospace;
+      font-weight: bold;
+      font-size: 14px;
+      padding: 6px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .pixel-btn:active { transform: translateY(2px); }
+  </style>
+</head>
+<body>
+<div class="game-container">
+  <canvas id="gameCanvas" width="800" height="600"></canvas>
+  <div class="ui-overlay">
+    <div class="dialogue-box" id="dialogueText">Premi Spazio/Enter o clicca Azione</div>
+    <div class="controls-row">
+      <span>←↑↓→ / WASD</span>
+      <div>
+        <button class="pixel-btn" id="btnA">Azione</button>
+        <button class="pixel-btn" id="btnMenu" style="background:#3c5068;">Menu/Cattura</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function() {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    // ==================== DATABASE BESTIAEMON ====================
+    const TYPES = ['Zanna','Ala','Bosco','Roccia','Acqua','Fuoco','Veleno','Ombra','Luce','Gelo'];
+    const TYPE_CHART = {
+      Zanna:  { strong:['Bosco','Ombra'], weak:['Ala','Roccia'] },
+      Ala:    { strong:['Zanna','Bosco'], weak:['Roccia','Gelo'] },
+      Bosco:  { strong:['Acqua','Roccia'], weak:['Fuoco','Veleno','Ala'] },
+      Roccia: { strong:['Fuoco','Ala','Gelo'], weak:['Acqua','Bosco','Zanna'] },
+      Acqua:  { strong:['Fuoco','Roccia'], weak:['Bosco','Gelo'] },
+      Fuoco:  { strong:['Bosco','Gelo','Veleno'], weak:['Acqua','Roccia'] },
+      Veleno: { strong:['Bosco','Luce'], weak:['Zanna','Ombra'] },
+      Ombra:  { strong:['Veleno','Ala'], weak:['Luce','Zanna'] },
+      Luce:   { strong:['Ombra','Gelo'], weak:['Ombra','Veleno'] },
+      Gelo:   { strong:['Ala','Acqua'], weak:['Fuoco','Roccia'] }
+    };
+
+    const BESTIAEMON_LIST = [
+      { id:1, name:'Lupalato', desc:'Lupo + Ala di falco', types:['Zanna','Ala'], base:[55,65,45,70], moves:['Morso Alato','Raffica Piume','Agilità','Taglio Vento'], rare:'comune', zone:'prato' },
+      { id:2, name:'Ricciovolpe', desc:'Riccio + Volpe', types:['Bosco'], base:[60,50,55,50], moves:['Spina Foglia','Zampata','Mimetismo','Scatto'], rare:'comune', zone:'prato' },
+      { id:3, name:'Cervidrago', desc:'Cervo + Lucertola', types:['Bosco','Roccia'], base:[70,60,65,40], moves:['Cornata','Coda Pietra','Fotosintesi','Terremoto'], rare:'raro', zone:'bosco' },
+      { id:4, name:'Orsogufo', desc:'Orso + Gufo', types:['Zanna','Ala'], base:[75,70,60,35], moves:['Artiglio','Beccata','Ruggito','Ala Ombro'], rare:'raro', zone:'bosco' },
+      { id:5, name:'Volpacoda', desc:'Volpe + Scorpione', types:['Veleno','Zanna'], base:[50,55,40,80], moves:['Puntura','Morso','Nebbia Veleno','Scatto'], rare:'comune', zone:'palude' },
+      { id:6, name:'Ranocorvo', desc:'Rana + Corvo', types:['Acqua','Ombra'], base:[55,45,50,60], moves:['Bolla','Beccata Oscura','Pioggia','Canto'], rare:'comune', zone:'palude' },
+      { id:7, name:'Scoiatuono', desc:'Scoiattolo + Tuono', types:['Luce','Bosco'], base:[45,60,40,75], moves:['Scintilla','Noce Esplo','Velocità','Bagliore'], rare:'raro', zone:'bosco' },
+      { id:8, name:'Talpaghiaccio', desc:'Talpa + Ghiaccio', types:['Gelo','Roccia'], base:[60,55,70,30], moves:['Graffio Gelo','Scavo','Morso','Valanga'], rare:'comune', zone:'montagna' },
+      { id:9, name:'Falcofuoco', desc:'Falco + Fenice', types:['Fuoco','Ala'], base:[50,70,40,80], moves:['Ali di Fuoco','Picchiata','Artiglio','Vampata'], rare:'raro', zone:'montagna' },
+      { id:10, name:'Leprecrystal', desc:'Lepre + Cristallo', types:['Luce','Gelo'], base:[55,45,60,65], moves:['Raggio','Morso Gelido','Schermo','Salto'], rare:'raro', zone:'montagna' },
+      { id:11, name:'Zannacoda', desc:'Serpente + Zanna', types:['Veleno','Zanna'], base:[55,65,45,55], moves:['Morso','Avvelena','Spira','Sibilo'], rare:'comune', zone:'palude' },
+      { id:12, name:'Pesceombra', desc:'Pesce + Spettro', types:['Acqua','Ombra'], base:[55,40,50,45], moves:['Bolla','Ombra','Confusione','Scatto'], rare:'comune', zone:'palude' },
+      { id:13, name:'Gufosasso', desc:'Gufo + Roccia', types:['Ala','Roccia'], base:[65,55,60,40], moves:['Beccata','Roccia','Volo','Terremoto'], rare:'raro', zone:'montagna' },
+      { id:14, name:'Ferrocero', desc:'Cervo + Ferro', types:['Zanna','Roccia'], base:[75,70,65,35], moves:['Cornata','Morso Metal','Ruggito','Terremoto'], rare:'raro', zone:'bosco' },
+      { id:15, name:'Lincebrina', desc:'Lince + Brina', types:['Gelo','Zanna'], base:[50,65,45,70], moves:['Artiglio Gelo','Morso','Velocità','Nebbia'], rare:'raro', zone:'montagna' },
+      { id:16, name:'Toporagno', desc:'Topo + Ragno', types:['Veleno','Ombra'], base:[40,50,35,65], moves:['Morso','Ragnatela','Veleno','Scatto'], rare:'comune', zone:'prato' },
+      { id:17, name:'Castorflutto', desc:'Castoro + Flauto', types:['Acqua','Bosco'], base:[60,45,55,40], moves:['Bolla','Foglia','Canto','Scudo'], rare:'comune', zone:'prato' },
+      { id:18, name:'Dragoquila', desc:'Drago + Aquila', types:['Fuoco','Ala'], base:[70,75,55,60], moves:['Ali di Fuoco','Artiglio','Ruggito','Vampata'], rare:'molto raro', zone:'montagna' },
+      { id:19, name:'Ombrarama', desc:'Rana + Ombra', types:['Ombra','Bosco'], base:[55,50,50,55], moves:['Ombra','Foglia','Canto','Morso'], rare:'raro', zone:'palude' },
+      { id:20, name:'Leonelce', desc:'Leone + Elce', types:['Bosco','Luce'], base:[80,75,65,50], moves:['Artiglio','Foglia Lama','Ruggito Solare','Bagliore'], rare:'molto raro', zone:'bosco' }
+    ];
+
+    // ==================== STATO GIOCO ====================
+    let gameState = 'title'; // title, overworld, battle, bestiadex
+    let player = {
+      x: 12, y: 12,
+      direction: 'down',
+      team: [],
+      inventory: { sfere: 8 },
+      seen: new Set(),
+      caught: new Set()
+    };
+    let gameMap = [];
+    const COLS = 25, ROWS = 19;
+    let wildMonster = null;
+    let battle = null;
+    let messages = [];
+    let currentMenu = null;
+
+    // ==================== FUNZIONI UTILI ====================
+    function addMessage(text) {
+      messages.push(text);
+      if (messages.length === 1) updateDialogue();
+    }
+
+    function updateDialogue() {
+      document.getElementById('dialogueText').textContent = messages.length > 0 ? messages[0] : '';
+    }
+
+    function clearMessages() {
+      messages = [];
+      updateDialogue();
+    }
+
+    function createMonster(base, level = 5) {
+      const b = { ...base };
+      return {
+        id: b.id,
+        name: b.name,
+        types: [...b.types],
+        level: level,
+        maxHp: b.base[0] + level * 2,
+        hp: b.base[0] + level * 2,
+        attack: b.base[1] + level,
+        defense: b.base[2] + level,
+        speed: b.base[3] + level,
+        exp: 0,
+        moves: [...b.moves],
+        desc: b.desc,
+        rare: b.rare,
+        zone: b.zone
+      };
+    }
+
+    function getWildMonster() {
+      const zoneMap = { 1: 'prato', 2: 'bosco', 3: 'palude', 4: 'montagna' };
+      const tile = gameMap[player.y]?.[player.x] || 0;
+      const zone = zoneMap[tile] || 'prato';
+      const candidates = BESTIAEMON_LIST.filter(m => m.zone === zone);
+      const base = candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)] : BESTIAEMON_LIST[0];
+      return createMonster(base, Math.floor(Math.random() * 8) + 4);
+    }
+
+    // ==================== GENERAZIONE MAPPA ====================
+    function generateMap() {
+      gameMap = [];
+      for (let y = 0; y < ROWS; y++) {
+        gameMap[y] = [];
+        for (let x = 0; x < COLS; x++) {
+          // Bordi alberi
+          if (y < 3 || y >= ROWS - 3 || x < 3 || x >= COLS - 3) {
+            gameMap[y][x] = 0; // albero
+          }
+          // Acqua
+          else if ((y > 6 && y < 9 && x > 8 && x < 12) || (y > 13 && y < 16 && x > 15 && x < 19)) {
+            gameMap[y][x] = 3; // acqua
+          }
+          // Montagna
+          else if (y > 9 && y < 12 && x > 5 && x < 10) {
+            gameMap[y][x] = 4; // montagna
+          }
+          // Erba alta casuale
+          else if (Math.random() < 0.2 && y > 4 && y < 15) {
+            gameMap[y][x] = 1; // erba alta
+          }
+          // Bosco
+          else if (Math.random() < 0.1) {
+            gameMap[y][x] = 2; // bosco
+          }
+          // Strada normale
+          else {
+            gameMap[y][x] = 5; // strada
+          }
+        }
+      }
+      // Piccolo villaggio
+      for (let y = 8; y <= 10; y++) {
+        for (let x = 18; x <= 20; x++) {
+          gameMap[y][x] = 6; // casa
+        }
+      }
+    }
+
+    // ==================== SALVATAGGIO ====================
+    function saveGame() {
+      const data = {
+        player: {
+          x: player.x, y: player.y, direction: player.direction,
+          team: player.team,
+          inventory: player.inventory
+        },
+        seen: Array.from(player.seen),
+        caught: Array.from(player.caught)
+      };
+      localStorage.setItem('bestiaemon_save', JSON.stringify(data));
+    }
+
+    function loadGame() {
+      const raw = localStorage.getItem('bestiaemon_save');
+      if (!raw) return false;
+      try {
+        const data = JSON.parse(raw);
+        player.x = data.player.x;
+        player.y = data.player.y;
+        player.direction = data.player.direction;
+        player.team = data.player.team;
+        player.inventory = data.player.inventory;
+        player.seen = new Set(data.seen);
+        player.caught = new Set(data.caught);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // ==================== BATTAGLIA ====================
+    function startBattle(wild) {
+      wildMonster = wild;
+      player.seen.add(wild.id);
+      battle = {
+        wild: wild,
+        playerMon: player.team.length > 0 ? player.team[0] : null,
+        turn: 'player'
+      };
+      gameState = 'battle';
+      addMessage(`Appare un ${wild.name} selvatico!`);
+      saveGame();
+    }
+
+    function calculateDamage(attacker, defender, moveType) {
+      let basePower = 40;
+      let multiplier = 1;
+
+      if (moveType && TYPE_CHART[moveType]) {
+        const chart = TYPE_CHART[moveType];
+        for (const defType of defender.types) {
+          if (chart.strong.includes(defType)) multiplier *= 1.8;
+          if (chart.weak.includes(defType)) multiplier *= 0.6;
+        }
+      }
+
+      const attack = attacker.attack || 30;
+      const defense = defender.defense || 25;
+      const damage = Math.max(4, Math.floor(((attack * 1.5) / (defense * 0.8)) * basePower * multiplier / 15));
+      return Math.floor(damage);
+    }
+
+    function playerAttack() {
+      if (!battle || gameState !== 'battle' || battle.turn !== 'player') return;
+
+      const playerMon = battle.playerMon;
+      const wild = battle.wild;
+
+      if (!playerMon) {
+        addMessage('Nessun Bestiaemon disponibile!');
+        gameState = 'overworld';
+        battle = null;
+        return;
+      }
+
+      const moveType = playerMon.types[0];
+      const damage = calculateDamage(playerMon, wild, moveType);
+      wild.hp -= damage;
+      addMessage(`${playerMon.name} usa attacco! -${damage} HP`);
+
+      if (wild.hp <= 0) {
+        wild.hp = 0;
+        victoryRoutine();
+        return;
+      }
+
+      // Turno nemico
+      setTimeout(() => {
+        enemyTurn();
+      }, 500);
+    }
+
+    function enemyTurn() {
+      if (!battle || gameState !== 'battle') return;
+
+      const wild = battle.wild;
+      const playerMon = battle.playerMon;
+
+      if (!playerMon) return;
+
+      const moveType = wild.types[0];
+      const damage = calculateDamage(wild, playerMon, moveType);
+      playerMon.hp -= damage;
+      addMessage(`${wild.name} contrattacca! -${damage} HP`);
+
+      if (playerMon.hp <= 0) {
+        playerMon.hp = 0;
+        addMessage(`${playerMon.name} è esausto!`);
+        gameState = 'overworld';
+        battle = null;
+        wildMonster = null;
+        saveGame();
+        return;
+      }
+
+      battle.turn = 'player';
+      saveGame();
+    }
+
+    function tryCatch() {
+      if (!battle || gameState !== 'battle') return;
+      if (player.inventory.sfere <= 0) {
+        addMessage('Nessuna sfera di cattura!');
+        return;
+      }
+
+      player.inventory.sfere--;
+      const wild = battle.wild;
+      const hpRatio = wild.hp / wild.maxHp;
+      const catchChance = hpRatio < 0.3 ? 0.7 : hpRatio < 0.6 ? 0.45 : 0.25;
+
+      if (Math.random() < catchChance) {
+        addMessage(`Hai catturato ${wild.name}!`);
+        player.caught.add(wild.id);
+        if (player.team.length < 6) {
+          player.team.push(wild);
+        }
+        gameState = 'overworld';
+        battle = null;
+        wildMonster = null;
+        saveGame();
+      } else {
+        addMessage('Oh no! Si è liberato...');
+        battle.turn = 'enemy';
+        setTimeout(() => enemyTurn(), 300);
+      }
+    }
+
+    function victoryRoutine() {
+      if (!battle) return;
+      const wild = battle.wild;
+      addMessage(`${wild.name} è stato sconfitto!`);
+      if (battle.playerMon) {
+        battle.playerMon.exp += wild.level * 20;
+        // Level up check
+        const needed = battle.playerMon.level * 30;
+        if (battle.playerMon.exp >= needed) {
+          battle.playerMon.level++;
+          battle.playerMon.maxHp += 3;
+          battle.playerMon.hp = battle.playerMon.maxHp;
+          battle.playerMon.attack += 2;
+          battle.playerMon.defense += 2;
+          battle.playerMon.speed += 2;
+          addMessage(`${battle.playerMon.name} sale al livello ${battle.playerMon.level}!`);
+        }
+      }
+      gameState = 'overworld';
+      battle = null;
+      wildMonster = null;
+      saveGame();
+    }
+
+    // ==================== MOVIMENTO E INCONTRI ====================
+    function checkEncounter() {
+      if (gameState !== 'overworld') return;
+      const tile = gameMap[player.y]?.[player.x];
+      if (tile === 1 && Math.random() < 0.15) {
+        const wild = getWildMonster();
+        startBattle(wild);
+      }
+    }
+
+    function movePlayer(dx, dy, dir) {
+      if (gameState !== 'overworld') return;
+
+      const newX = player.x + dx;
+      const newY = player.y + dy;
+
+      if (newX < 0 || newX >= COLS || newY < 0 || newY >= ROWS) return;
+
+      const tile = gameMap[newY][newX];
+      // Blocchi: albero(0), acqua(3), casa(6)
+      if (tile === 0 || tile === 3 || tile === 6) return;
+
+      player.x = newX;
+      player.y = newY;
+      player.direction = dir;
+      checkEncounter();
+      saveGame();
+    }
+
+    // ==================== RENDERING ====================
+    function drawMap() {
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          const tile = gameMap[y]?.[x] || 5;
+          let color = '#9bbc7b';
+          if (tile === 0) color = '#3d5a2b'; // albero
+          else if (tile === 1) color = '#7ba85c'; // erba alta
+          else if (tile === 2) color = '#5a7d3a'; // bosco
+          else if (tile === 3) color = '#4f7aa6'; // acqua
+          else if (tile === 4) color = '#8b7a6b'; // montagna
+          else if (tile === 6) color = '#c4a882'; // casa
+
+          ctx.fillStyle = color;
+          ctx.fillRect(x * 32, y * 32, 32, 32);
+
+          // Dettagli pixel
+          if (tile === 0) {
+            ctx.fillStyle = '#2d4a1b';
+            ctx.fillRect(x * 32 + 8, y * 32 + 8, 16, 16);
+          } else if (tile === 1) {
+            ctx.fillStyle = '#6b9448';
+            for (let i = 0; i < 4; i++) {
+              ctx.fillRect(x * 32 + Math.random() * 24, y * 32 + Math.random() * 24, 4, 8);
+            }
+          }
+        }
+      }
+
+      // Giocatore
+      ctx.fillStyle = '#e03a4e';
+      ctx.fillRect(player.x * 32 + 8, player.y * 32 + 8, 16, 16);
+      ctx.fillStyle = '#f8e3c4';
+      ctx.fillRect(player.x * 32 + 12, player.y * 32 + 10, 8, 8);
+      ctx.fillStyle = '#3a2a1a';
+      ctx.fillRect(player.x * 32 + 14, player.y * 32 + 8, 4, 4);
+    }
+
+    function drawBattle() {
+      ctx.fillStyle = '#2a2a3a';
+      ctx.fillRect(0, 0, 800, 400);
+
+      if (!battle) return;
+
+      // Wild monster
+      const wild = battle.wild;
+      ctx.fillStyle = '#d4c4a8';
+      ctx.fillRect(500, 60, 200, 160);
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 18px "Courier New"';
+      ctx.fillText(wild.name, 520, 90);
+      ctx.fillText(`Lv.${wild.level}`, 520, 110);
+
+      // Sprite wild
+      ctx.fillStyle = getTypeColor(wild.types[0]);
+      ctx.fillRect(560, 120, 60, 60);
+
+      // HP bar wild
+      ctx.fillStyle = '#444';
+      ctx.fillRect(520, 140, 140, 10);
+      const wildHpPercent = wild.hp / wild.maxHp;
+      ctx.fillStyle = wildHpPercent > 0.5 ? '#4cd964' : wildHpPercent > 0.2 ? '#ffcc00' : '#ff3b30';
+      ctx.fillRect(520, 140, 140 * wildHpPercent, 10);
+
+      // Player monster
+      const playerMon = battle.playerMon;
+      if (playerMon) {
+        ctx.fillStyle = '#d4c4a8';
+        ctx.fillRect(100, 280, 200, 120);
+        ctx.fillStyle = '#000';
+        ctx.fillText(playerMon.name, 120, 310);
+        ctx.fillText(`Lv.${playerMon.level}`, 120, 330);
+        ctx.fillText(`HP: ${playerMon.hp}/${playerMon.maxHp}`, 120, 350);
+
+        ctx.fillStyle = getTypeColor(playerMon.types[0]);
+        ctx.fillRect(160, 300, 40, 40);
+      }
+    }
+
+    function getTypeColor(type) {
+      const colors = {
+        'Zanna': '#c4a44a', 'Ala': '#a4c4e4', 'Bosco': '#4a8c3f',
+        'Roccia': '#8b7355', 'Acqua': '#4a80c4', 'Fuoco': '#c44a3f',
+        'Veleno': '#8b4ac4', 'Ombra': '#4a3a5a', 'Luce': '#e4d44a', 'Gelo': '#7bc4e4'
+      };
+      return colors[type] || '#888';
+    }
+
+    function drawTitle() {
+      ctx.fillStyle = '#1e1e2a';
+      ctx.fillRect(0, 0, 800, 600);
+      ctx.fillStyle = '#f7e3b2';
+      ctx.font = '32px "Courier New"';
+      ctx.fillText('BESTIAEMON', 280, 200);
+      ctx.font = '16px "Courier New"';
+      ctx.fillText('Catturali tutti!', 330, 250);
+      ctx.fillText('Premi Azione per iniziare', 290, 320);
+    }
+
+    function gameLoop() {
+      ctx.clearRect(0, 0, 800, 600);
+
+      if (gameState === 'title') drawTitle();
+      else if (gameState === 'overworld') drawMap();
+      else if (gameState === 'battle') drawBattle();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // ==================== EVENTI ====================
+    function handleAction() {
+      if (gameState === 'title') {
+        if (!loadGame()) {
+          const starter = createMonster(BESTIAEMON_LIST[0], 5);
+          player.team = [starter];
+          player.seen.add(starter.id);
+          player.caught.add(starter.id);
+          player.inventory.sfere = 8;
+        }
+        generateMap();
+        gameState = 'overworld';
+        addMessage('Benvenuto nel mondo di Bestiaemon!');
+        saveGame();
+      } else if (gameState === 'overworld') {
+        if (messages.length > 0) {
+          messages.shift();
+          updateDialogue();
+        }
+      } else if (gameState === 'battle') {
+        if (messages.length > 0) {
+          messages.shift();
+          updateDialogue();
+        } else if (battle && battle.turn === 'player') {
+          playerAttack();
+        }
+      }
+    }
+
+    function handleMenu() {
+      if (gameState === 'battle') {
+        tryCatch();
+      } else if (gameState === 'overworld') {
+        const teamInfo = player.team.map(m => `${m.name} Lv.${m.level} HP:${m.hp}/${m.maxHp}`).join(', ');
+        addMessage(`Squadra: ${teamInfo || 'Nessuno'} | Sfere: ${player.inventory.sfere}`);
+      }
+    }
+
+    // Keyboard controls
+    window.addEventListener('keydown', (e) => {
+      if (e.key.startsWith('Arrow')) e.preventDefault();
+
+      if (gameState === 'overworld') {
+        switch (e.key) {
+          case 'ArrowUp': case 'w': movePlayer(0, -1, 'up'); break;
+          case 'ArrowDown': case 's': movePlayer(0, 1, 'down'); break;
+          case 'ArrowLeft': case 'a': movePlayer(-1, 0, 'left'); break;
+          case 'ArrowRight': case 'd': movePlayer(1, 0, 'right'); break;
+          case 'Enter': case ' ': handleAction(); break;
+        }
+      } else {
+        if (e.key === 'Enter' || e.key === ' ') handleAction();
+      }
+
+      if (e.key === 'Escape' && gameState === 'battle') {
+        gameState = 'overworld';
+        battle = null;
+        wildMonster = null;
+        clearMessages();
+      }
+    });
+
+    // Button controls
+    document.getElementById('btnA').addEventListener('click', handleAction);
+    document.getElementById('btnMenu').addEventListener('click', handleMenu);
+
+    // Touch support for mobile
+    canvas.addEventListener('click', () => {
+      if (gameState === 'battle' && battle && battle.turn === 'player') {
+        playerAttack();
+      }
+    });
+
+    // Initialize
+    generateMap();
+    gameLoop();
+  })();
+</script>
+</body>
+</html>
